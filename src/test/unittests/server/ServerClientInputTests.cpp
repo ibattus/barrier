@@ -28,6 +28,8 @@
 #include "barrier/ServerArgs.h"
 #include "barrier/option_types.h"
 #include "base/EventQueue.h"
+#include "base/ILogOutputter.h"
+#include "base/Log.h"
 #include "io/IStream.h"
 
 #include "test/global/gtest.h"
@@ -216,6 +218,36 @@ public:
     }
     void sendDragInfo(UInt32, const char*, size_t) override { }
     void fileChunkSending(UInt8, char*, size_t) override { }
+};
+
+// collects the warnings that are logged while it exists
+class WarningLog : public ILogOutputter {
+public:
+    WarningLog() { CLOG->insert(this, true); }
+    ~WarningLog() { CLOG->remove(this); }
+
+    int count(const std::string& text) const
+    {
+        return static_cast<int>(std::count_if(m_warnings.begin(), m_warnings.end(),
+            [&text](const std::string& warning) {
+                return warning.find(text) != std::string::npos;
+            }));
+    }
+
+    // ILogOutputter
+    void open(const char*) override { }
+    void close() override { }
+    void show(bool) override { }
+    bool write(ELevel level, const char* message) override
+    {
+        if (level == kWARNING) {
+            m_warnings.push_back(message);
+        }
+        return true;
+    }
+
+private:
+    Calls m_warnings;
 };
 
 class ServerClientInputTests : public ::testing::Test {
@@ -468,4 +500,55 @@ TEST_F(ServerClientInputTests, optionOff_clientJoins_notToldAnySides)
     start(false);
 
     EXPECT_EQ(0u, m_client->m_sides);
+}
+
+TEST_F(ServerClientInputTests, noEncryption_optionOn_warns)
+{
+    WarningLog log;
+    m_args.m_enableCrypto = false;
+
+    start(true);
+
+    EXPECT_EQ(1, log.count("encryption is off"));
+}
+
+TEST_F(ServerClientInputTests, noEncryption_optionOff_doesNotWarn)
+{
+    WarningLog log;
+    m_args.m_enableCrypto = false;
+
+    start(false);
+
+    EXPECT_EQ(0, log.count("control this screen"));
+}
+
+TEST_F(ServerClientInputTests, noEncryption_clientPushesOverEdge_stillControlsServer)
+{
+    m_args.m_enableCrypto = false;
+    start(true);
+
+    m_server->onClientMouseMove(m_client, -1, 300);
+    m_server->onClientKeyDown(m_client, 'a', 0, 38);
+
+    EXPECT_TRUE(has(m_clientCalls, "relay"));
+    EXPECT_TRUE(has(m_platform->m_calls, call("key down", 'a', 38)));
+}
+
+TEST_F(ServerClientInputTests, clientCertificatesNotChecked_optionOn_warns)
+{
+    WarningLog log;
+    m_args.check_client_certificates = false;
+
+    start(true);
+
+    EXPECT_EQ(1, log.count("certificates aren't checked"));
+}
+
+TEST_F(ServerClientInputTests, encryptedAndChecked_optionOn_doesNotWarn)
+{
+    WarningLog log;
+
+    start(true);
+
+    EXPECT_EQ(0, log.count("control this screen"));
 }

@@ -1220,6 +1220,15 @@ Server::processOptions()
 	}
 	if (newClientInput) {
 		LOG((CLOG_NOTE "clients may control this screen"));
+
+		// it still works like this but all we know about a client then is
+		// the name that it gave us
+		if (!m_args.m_enableCrypto) {
+			LOG((CLOG_WARN "encryption is off, so another device on the network could pretend to be a client and control this screen"));
+		}
+		else if (!m_args.check_client_certificates) {
+			LOG((CLOG_WARN "client certificates aren't checked, so another device on the network could pretend to be a client and control this screen"));
+		}
 	}
 	m_clientInput = newClientInput;
 }
