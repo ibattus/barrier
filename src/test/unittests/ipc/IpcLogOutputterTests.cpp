@@ -32,18 +32,15 @@
 
 using ::testing::_;
 using ::testing::Return;
-using ::testing::Matcher;
-using ::testing::MatcherCast;
-using ::testing::Property;
-using ::testing::StrEq;
 using ::testing::AtLeast;
 
 using namespace barrier;
 
-inline const Matcher<const IpcMessage&> IpcLogLineMessageEq(const String& s) {
-    const Matcher<const IpcLogLineMessage&> m(
-        Property(&IpcLogLineMessage::logLine, StrEq(s)));
-    return MatcherCast<const IpcMessage&>(m);
+MATCHER_P(IpcLogLineMessageEq, logLine, "")
+{
+    const IpcLogLineMessage* message =
+        dynamic_cast<const IpcLogLineMessage*>(&arg);
+    return (message != NULL && message->logLine() == logLine);
 }
 
 TEST(IpcLogOutputterTests, write_threadingEnabled_bufferIsSent)
