@@ -78,6 +78,29 @@ public:
     */
     void                fakeInputEnd();
 
+    //! Synthesize relayed input on primary screen
+    /*!
+    These perform input that came from a client's own keyboard and mouse.
+    The \c IClient methods below ignore input because they're called for
+    input from the primary screen's own devices, which the system has
+    already handled.
+    */
+    void                injectKeyDown(KeyID, KeyModifierMask, KeyButton);
+    void                injectKeyRepeat(KeyID, KeyModifierMask,
+                            SInt32 count, KeyButton);
+    void                injectKeyUp(KeyID, KeyModifierMask, KeyButton);
+    void                injectMouseDown(ButtonID);
+    void                injectMouseUp(ButtonID);
+    void                injectMouseRelativeMove(SInt32 dx, SInt32 dy);
+    void                injectMouseWheel(SInt32 xDelta, SInt32 yDelta);
+
+    //! Synchronize key state
+    /*!
+    We don't track keys while on the primary screen.  Call this before
+    injecting keys so modifiers are synthesized correctly.
+    */
+    void                syncKeyState();
+
     //@}
     //! @name accessors
     //@{

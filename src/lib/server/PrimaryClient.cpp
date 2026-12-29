@@ -76,6 +76,64 @@ PrimaryClient::fakeInputEnd()
     }
 }
 
+void
+PrimaryClient::injectKeyDown(KeyID key, KeyModifierMask mask, KeyButton button)
+{
+    // don't let the screen report this back to us as user input
+    fakeInputBegin();
+    m_screen->keyDown(key, mask, button);
+    fakeInputEnd();
+}
+
+void
+PrimaryClient::injectKeyRepeat(KeyID key, KeyModifierMask mask,
+                SInt32 count, KeyButton button)
+{
+    fakeInputBegin();
+    m_screen->keyRepeat(key, mask, count, button);
+    fakeInputEnd();
+}
+
+void
+PrimaryClient::injectKeyUp(KeyID key, KeyModifierMask mask, KeyButton button)
+{
+    fakeInputBegin();
+    m_screen->keyUp(key, mask, button);
+    fakeInputEnd();
+}
+
+void
+PrimaryClient::injectMouseDown(ButtonID id)
+{
+    m_screen->mouseDown(id);
+}
+
+void
+PrimaryClient::injectMouseUp(ButtonID id)
+{
+    m_screen->mouseUp(id);
+}
+
+void
+PrimaryClient::injectMouseRelativeMove(SInt32 dx, SInt32 dy)
+{
+    // we do want the screen to report this back to us.  that's how the
+    // server finds out that the cursor reached the edge of the screen.
+    m_screen->mouseRelativeMove(dx, dy);
+}
+
+void
+PrimaryClient::injectMouseWheel(SInt32 xDelta, SInt32 yDelta)
+{
+    m_screen->mouseWheel(xDelta, yDelta);
+}
+
+void
+PrimaryClient::syncKeyState()
+{
+    m_screen->syncKeyState();
+}
+
 SInt32
 PrimaryClient::getJumpZoneSize() const
 {

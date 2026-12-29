@@ -198,6 +198,17 @@ Client::handshakeComplete()
     sendEvent(m_events->forClient().connected(), NULL);
 }
 
+void
+Client::startInputRelay()
+{
+    if (!m_ready) {
+        return;
+    }
+    if (!m_screen->startInputRelay()) {
+        LOG((CLOG_WARN "can't capture this screen's keyboard and mouse"));
+    }
+}
+
 bool
 Client::isConnected() const
 {
@@ -512,6 +523,41 @@ Client::setupScreen()
                             getEventTarget(),
                             new TMethodEventJob<Client>(this,
                                 &Client::handleClipboardGrabbed));
+
+    // input from this screen's own keyboard and mouse.  the screen only
+    // reports it if the server turned that on.
+    m_events->adoptHandler(m_events->forIPrimaryScreen().motionOnPrimary(),
+                            getEventTarget(),
+                            new TMethodEventJob<Client>(this,
+                                &Client::handleLocalMotion));
+    m_events->adoptHandler(m_events->forIPrimaryScreen().motionOnSecondary(),
+                            getEventTarget(),
+                            new TMethodEventJob<Client>(this,
+                                &Client::handleRelayMotion));
+    m_events->adoptHandler(m_events->forIPrimaryScreen().buttonDown(),
+                            getEventTarget(),
+                            new TMethodEventJob<Client>(this,
+                                &Client::handleRelayButtonDown));
+    m_events->adoptHandler(m_events->forIPrimaryScreen().buttonUp(),
+                            getEventTarget(),
+                            new TMethodEventJob<Client>(this,
+                                &Client::handleRelayButtonUp));
+    m_events->adoptHandler(m_events->forIPrimaryScreen().wheel(),
+                            getEventTarget(),
+                            new TMethodEventJob<Client>(this,
+                                &Client::handleRelayWheel));
+    m_events->adoptHandler(m_events->forIKeyState().keyDown(),
+                            getEventTarget(),
+                            new TMethodEventJob<Client>(this,
+                                &Client::handleRelayKeyDown));
+    m_events->adoptHandler(m_events->forIKeyState().keyRepeat(),
+                            getEventTarget(),
+                            new TMethodEventJob<Client>(this,
+                                &Client::handleRelayKeyRepeat));
+    m_events->adoptHandler(m_events->forIKeyState().keyUp(),
+                            getEventTarget(),
+                            new TMethodEventJob<Client>(this,
+                                &Client::handleRelayKeyUp));
 }
 
 void
@@ -567,6 +613,22 @@ Client::cleanupScreen()
         m_events->removeHandler(m_events->forIScreen().shapeChanged(),
                             getEventTarget());
         m_events->removeHandler(m_events->forClipboard().clipboardGrabbed(),
+                            getEventTarget());
+        m_events->removeHandler(m_events->forIPrimaryScreen().motionOnPrimary(),
+                            getEventTarget());
+        m_events->removeHandler(m_events->forIPrimaryScreen().motionOnSecondary(),
+                            getEventTarget());
+        m_events->removeHandler(m_events->forIPrimaryScreen().buttonDown(),
+                            getEventTarget());
+        m_events->removeHandler(m_events->forIPrimaryScreen().buttonUp(),
+                            getEventTarget());
+        m_events->removeHandler(m_events->forIPrimaryScreen().wheel(),
+                            getEventTarget());
+        m_events->removeHandler(m_events->forIKeyState().keyDown(),
+                            getEventTarget());
+        m_events->removeHandler(m_events->forIKeyState().keyRepeat(),
+                            getEventTarget());
+        m_events->removeHandler(m_events->forIKeyState().keyUp(),
                             getEventTarget());
         delete m_server;
         m_server = NULL;
@@ -679,6 +741,88 @@ Client::handleClipboardGrabbed(const Event& event, void*)
     // otherwise we'll wait until we leave.
     if (!m_active) {
         sendClipboard(info->m_id);
+    }
+}
+
+void
+Client::handleLocalMotion(const Event& event, void*)
+{
+    const IPrimaryScreen::MotionInfo* info =
+        static_cast<const IPrimaryScreen::MotionInfo*>(event.getData());
+    m_server->sendMouseMove(info->m_x, info->m_y);
+}
+
+// the rest of these only make sense while the cursor is on some other screen.
+// if m_active then the event was already queued when the cursor came back.
+
+void
+Client::handleRelayMotion(const Event& event, void*)
+{
+    const IPrimaryScreen::MotionInfo* info =
+        static_cast<const IPrimaryScreen::MotionInfo*>(event.getData());
+    if (!m_active) {
+        m_server->sendMouseRelativeMove(info->m_x, info->m_y);
+    }
+}
+
+void
+Client::handleRelayButtonDown(const Event& event, void*)
+{
+    const IPrimaryScreen::ButtonInfo* info =
+        static_cast<const IPrimaryScreen::ButtonInfo*>(event.getData());
+    if (!m_active) {
+        m_server->sendMouseDown(info->m_button);
+    }
+}
+
+void
+Client::handleRelayButtonUp(const Event& event, void*)
+{
+    const IPrimaryScreen::ButtonInfo* info =
+        static_cast<const IPrimaryScreen::ButtonInfo*>(event.getData());
+    if (!m_active) {
+        m_server->sendMouseUp(info->m_button);
+    }
+}
+
+void
+Client::handleRelayWheel(const Event& event, void*)
+{
+    const IPrimaryScreen::WheelInfo* info =
+        static_cast<const IPrimaryScreen::WheelInfo*>(event.getData());
+    if (!m_active) {
+        m_server->sendMouseWheel(info->m_xDelta, info->m_yDelta);
+    }
+}
+
+void
+Client::handleRelayKeyDown(const Event& event, void*)
+{
+    const IKeyState::KeyInfo* info =
+        static_cast<const IKeyState::KeyInfo*>(event.getData());
+    if (!m_active) {
+        m_server->sendKeyDown(info->m_key, info->m_mask, info->m_button);
+    }
+}
+
+void
+Client::handleRelayKeyRepeat(const Event& event, void*)
+{
+    const IKeyState::KeyInfo* info =
+        static_cast<const IKeyState::KeyInfo*>(event.getData());
+    if (!m_active) {
+        m_server->sendKeyRepeat(info->m_key, info->m_mask,
+                            info->m_count, info->m_button);
+    }
+}
+
+void
+Client::handleRelayKeyUp(const Event& event, void*)
+{
+    const IKeyState::KeyInfo* info =
+        static_cast<const IKeyState::KeyInfo*>(event.getData());
+    if (!m_active) {
+        m_server->sendKeyUp(info->m_key, info->m_mask, info->m_button);
     }
 }
 

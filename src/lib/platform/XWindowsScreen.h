@@ -20,12 +20,16 @@
 
 #include "barrier/PlatformScreen.h"
 #include "barrier/KeyMap.h"
+#include "common/stdmap.h"
 #include "common/stdset.h"
 #include "common/stdvector.h"
 #include "XWindowsImpl.h"
 
 #include <X11/Xlib.h>
 
+#include <memory>
+
+class PortalInputCapture;
 class XWindowsClipboard;
 class XWindowsKeyState;
 class XWindowsScreenSaver;
@@ -81,6 +85,7 @@ public:
     virtual void        setOptions(const OptionsList& options);
     virtual void        setSequenceNumber(UInt32);
     virtual bool        isPrimary() const;
+    virtual bool        startInputRelay();
 
 protected:
     // IPlatformScreen overrides
@@ -126,6 +131,17 @@ private:
     void                openIM();
 
     bool                grabMouseAndKeyboard();
+
+    // report local input while we're a secondary screen.  sides is a
+    // combination of EDirectionMask, the edges that lead to other screens.
+    // 0 turns it off.
+    void                enableClientInput(UInt32 sides);
+    void                stopInputRelay();
+
+    // returns true iff the keyboard and mouse events we get are user input
+    // that we should report
+    bool                isCapturing() const { return m_isPrimary || m_relaying; }
+
     void                onKeyPress(XKeyEvent&);
     void                onKeyRelease(XKeyEvent&, bool isRepeat);
     bool                onHotKey(XKeyEvent&, bool isRepeat);
@@ -141,6 +157,14 @@ private:
     bool                detectXI2();
 #ifdef HAVE_XI2
     void                selectXIRawMotion();
+
+    // handle motion of this screen's own mouse while we're a secondary
+    // screen and not relaying
+    void                onLocalMotion(const XIRawEvent&);
+
+    // returns true iff the device is a real mouse, i.e. it's not our own
+    // synthesized input and it reports relative motion
+    bool                isLocalMouse(int deviceID);
 #endif
     void                selectEvents(Window) const;
     void                doSelectEvents(Window) const;
@@ -250,6 +274,25 @@ private:
     int                    m_xkbEventBase;
 
     bool                m_xi2detected;
+
+    // secondary screen only.  true if the server wants to know about our
+    // own keyboard and mouse.
+    bool                m_clientInput;
+    UInt32                m_clientInputSides;
+
+    // secondary screen only.  X11 can't grab the keyboard and mouse of a
+    // Wayland desktop so there this does it instead.  NULL otherwise.
+    std::unique_ptr<PortalInputCapture>    m_portalCapture;
+
+    // the last place that we moved the cursor to
+    SInt32                m_xFake, m_yFake;
+
+    // secondary screen only.  true while our keyboard and mouse are grabbed
+    // and control some other screen.
+    bool                m_relaying;
+
+    // cached isLocalMouse() results
+    std::map<int, bool>    m_localMice;
 
     // XRandR extension stuff
     bool                m_xrandr;

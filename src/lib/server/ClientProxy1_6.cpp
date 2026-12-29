@@ -25,6 +25,8 @@
 #include "base/TMethodEventJob.h"
 #include "base/Log.h"
 
+#include <cstring>
+
 //
 // ClientProxy1_6
 //
@@ -95,6 +97,85 @@ ClientProxy1_6::recvClipboard()
         info->m_sequenceNumber = seq;
         m_events->addEvent(Event(m_events->forClipboard().clipboardChanged(),
                                  getEventTarget(), info));
+    }
+
+    return true;
+}
+
+void
+ClientProxy1_6::startInputRelay()
+{
+    LOG((CLOG_DEBUG1 "send capture input to \"%s\"", getName().c_str()));
+    ProtocolUtil::writef(getStream(), kMsgCCaptureInput);
+}
+
+bool
+ClientProxy1_6::parseMessage(const UInt8* code)
+{
+    // input from the client's own keyboard and mouse.  always read the whole
+    // message.  the server decides if the client is allowed to do this.
+    if (memcmp(code, kMsgDMouseMove, 4) == 0) {
+        SInt16 x, y;
+        if (!ProtocolUtil::readf(getStream(), kMsgDMouseMove + 4, &x, &y)) {
+            return false;
+        }
+        getServer()->onClientMouseMove(this, x, y);
+    }
+    else if (memcmp(code, kMsgDMouseRelMove, 4) == 0) {
+        SInt16 dx, dy;
+        if (!ProtocolUtil::readf(getStream(), kMsgDMouseRelMove + 4, &dx, &dy)) {
+            return false;
+        }
+        getServer()->onClientMouseRelativeMove(this, dx, dy);
+    }
+    else if (memcmp(code, kMsgDMouseDown, 4) == 0) {
+        SInt8 id;
+        if (!ProtocolUtil::readf(getStream(), kMsgDMouseDown + 4, &id)) {
+            return false;
+        }
+        getServer()->onClientMouseDown(this, static_cast<ButtonID>(id));
+    }
+    else if (memcmp(code, kMsgDMouseUp, 4) == 0) {
+        SInt8 id;
+        if (!ProtocolUtil::readf(getStream(), kMsgDMouseUp + 4, &id)) {
+            return false;
+        }
+        getServer()->onClientMouseUp(this, static_cast<ButtonID>(id));
+    }
+    else if (memcmp(code, kMsgDMouseWheel, 4) == 0) {
+        SInt16 xDelta, yDelta;
+        if (!ProtocolUtil::readf(getStream(), kMsgDMouseWheel + 4,
+                                &xDelta, &yDelta)) {
+            return false;
+        }
+        getServer()->onClientMouseWheel(this, xDelta, yDelta);
+    }
+    else if (memcmp(code, kMsgDKeyDown, 4) == 0) {
+        UInt16 id, mask, button;
+        if (!ProtocolUtil::readf(getStream(), kMsgDKeyDown + 4,
+                                &id, &mask, &button)) {
+            return false;
+        }
+        getServer()->onClientKeyDown(this, id, mask, button);
+    }
+    else if (memcmp(code, kMsgDKeyRepeat, 4) == 0) {
+        UInt16 id, mask, count, button;
+        if (!ProtocolUtil::readf(getStream(), kMsgDKeyRepeat + 4,
+                                &id, &mask, &count, &button)) {
+            return false;
+        }
+        getServer()->onClientKeyRepeat(this, id, mask, count, button);
+    }
+    else if (memcmp(code, kMsgDKeyUp, 4) == 0) {
+        UInt16 id, mask, button;
+        if (!ProtocolUtil::readf(getStream(), kMsgDKeyUp + 4,
+                                &id, &mask, &button)) {
+            return false;
+        }
+        getServer()->onClientKeyUp(this, id, mask, button);
+    }
+    else {
+        return ClientProxy1_5::parseMessage(code);
     }
 
     return true;

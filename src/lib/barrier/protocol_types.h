@@ -180,6 +180,27 @@ extern const char*        kMsgCInfoAck;
 // defined by an option.
 extern const char*        kMsgCKeepAlive;
 
+// capture local input:  primary -> secondary
+// the user pushed the cursor off the secondary's screen using the
+// secondary's own mouse.  the secondary should grab its keyboard and
+// mouse and send what they do to the primary until the next kMsgCEnter.
+// the value of kOptionClientInput that the primary sends is a combination of
+// EDirectionMask:  the edges of the secondary's screen that lead to others.
+//
+// this is only sent when the primary has turned on kOptionClientInput and
+// only to a secondary that is already reporting local input.  such a
+// secondary sends these to the primary, with the same format as when the
+// primary sends them:
+//   kMsgDMouseMove     position of the secondary's cursor after its own
+//                      mouse moved it.  a position just outside of the
+//                      screen means the user is pushing against that edge.
+//   kMsgDMouseRelMove, kMsgDMouseDown, kMsgDMouseUp, kMsgDMouseWheel,
+//   kMsgDKeyDown, kMsgDKeyRepeat, kMsgDKeyUp
+//                      captured input for whichever screen has the cursor.
+// the option doubles as the capability check so the protocol version
+// doesn't change and older primaries and secondaries still interoperate.
+extern const char*        kMsgCCaptureInput;
+
 //
 // data codes
 //

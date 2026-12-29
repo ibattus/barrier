@@ -148,6 +148,29 @@ public:
     //! Received dragging information from client
     void dragInfoReceived(UInt32 fileNum, std::string content);
 
+    //! Input from a client's own keyboard and mouse
+    /*!
+    Handle input that \p client captured from its own devices.  All of
+    these are ignored unless the configuration turns on \c clientInput.
+    \c onClientMouseMove() gets the position of the client's own cursor,
+    which is just outside of its screen if the user is pushing against an
+    edge.  The others get input for whichever screen has the cursor.
+    */
+    void                onClientMouseMove(BaseClientProxy* client,
+                            SInt32 x, SInt32 y);
+    void                onClientMouseRelativeMove(BaseClientProxy* client,
+                            SInt32 dx, SInt32 dy);
+    void                onClientMouseDown(BaseClientProxy* client, ButtonID);
+    void                onClientMouseUp(BaseClientProxy* client, ButtonID);
+    void                onClientMouseWheel(BaseClientProxy* client,
+                            SInt32 xDelta, SInt32 yDelta);
+    void                onClientKeyDown(BaseClientProxy* client,
+                            KeyID, KeyModifierMask, KeyButton);
+    void                onClientKeyRepeat(BaseClientProxy* client,
+                            KeyID, KeyModifierMask, SInt32 count, KeyButton);
+    void                onClientKeyUp(BaseClientProxy* client,
+                            KeyID, KeyModifierMask, KeyButton);
+
     //! Store ClientListener pointer
     void                setListener(ClientListener* p) { m_clientListener = p; }
 
@@ -220,6 +243,10 @@ private:
     // returns true if the client has a neighbor anywhere along the edge
     // indicated by the direction.
     bool                hasAnyNeighbor(BaseClientProxy*, EDirection) const;
+
+    // returns the sides of the client's screen that lead to other screens,
+    // as a combination of EDirectionMask
+    UInt32                getNeighborSides(BaseClientProxy*) const;
 
     // lookup neighboring screen, mapping the coordinate independent of
     // the direction to the neighbor's coordinate space.
@@ -329,10 +356,24 @@ private:
     void                onMouseDown(ButtonID);
     void                onMouseUp(ButtonID);
     bool                onMouseMovePrimary(SInt32 x, SInt32 y);
-    void                onMouseMoveSecondary(SInt32 dx, SInt32 dy);
+    void                onMouseMoveSecondary(SInt32 dx, SInt32 dy,
+                            bool cursorAlreadyMoved = false);
     void                onMouseWheel(SInt32 xDelta, SInt32 yDelta);
     void                onFileChunkSending(const void* data);
     void                onFileRecieveCompleted();
+
+    // returns true iff we should act on input from client's own devices
+    bool                isClientInputAllowed(BaseClientProxy* client) const;
+
+    // returns true iff client is relaying input for some other screen
+    bool                isRelaying(BaseClientProxy* client) const;
+
+    // release every key and button that a client is holding down on the
+    // active screen
+    void                releaseRelayedInput();
+
+    // client is going away so stop expecting input from it
+    void                forgetInputSource(BaseClientProxy* client);
 
     // add client to list and attach event handlers for client
     bool                addClient(BaseClientProxy*);
@@ -459,6 +500,19 @@ private:
 
     // screen locking (former scroll lock)
     bool                m_lockedToScreen;
+
+    // true if clients may use their own keyboard and mouse to control
+    // other screens, including this one
+    bool                m_clientInput = false;
+
+    // the client whose own mouse last moved the cursor or NULL if it was
+    // the server's mouse
+    BaseClientProxy*    m_inputSource = NULL;
+
+    // keys and buttons that clients are holding down on the active screen
+    std::map<KeyButton, KeyID>
+                        m_relayedKeys;
+    std::set<ButtonID>    m_relayedButtons;
 
     // server screen
     barrier::Screen*    m_screen;

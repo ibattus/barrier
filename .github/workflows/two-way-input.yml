@@ -1,0 +1,154 @@
+name: Two-way input build
+
+on:
+  push:
+    branches: [two-way-input]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # cmake/Version.cmake puts this in the version information
+  GIT_COMMIT: ${{ github.sha }}
+  # the googletest that the submodules point to is too old for current compilers
+  GTEST_TAG: v1.14.0
+
+jobs:
+  windows:
+    name: Windows
+    runs-on: windows-2022
+    timeout-minutes: 60
+    env:
+      QT_DIR: ${{ github.workspace }}\deps\Qt\5.15.2\msvc2019_64
+      BONJOUR_SDK_HOME: ${{ github.workspace }}\deps\BonjourSDKLike
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Get source dependencies
+        shell: bash
+        run: |
+          git submodule update --init ext/gulrak-filesystem
+          git clone --depth 1 --branch "$GTEST_TAG" https://github.com/google/googletest.git deps/googletest
+          mkdir -p ext/gtest ext/gmock
+          cp -r deps/googletest/googletest/. ext/gtest/
+          cp -r deps/googletest/googlemock/. ext/gmock/
+
+      - name: Get Bonjour SDK
+        shell: pwsh
+        run: ./azure-pipelines/download_install_bonjour_sdk_like.ps1
+
+      - name: Get Qt
+        shell: bash
+        run: |
+          python -m pip install aqtinstall==3.3.0
+          python -m aqt install-qt windows desktop 5.15.2 win64_msvc2019_64 --archives qtbase --outputdir deps/Qt
+
+      - name: Configure
+        shell: pwsh
+        run: >
+          cmake -S . -B build -G "Visual Studio 17 2022" -A x64
+          -D CMAKE_BUILD_TYPE=Release
+          -D BARRIER_BUILD_INSTALLER=OFF
+          -D "CMAKE_PREFIX_PATH=$env:QT_DIR"
+          -D "DNSSD_LIB=$env:BONJOUR_SDK_HOME\Lib\x64\dnssd.lib"
+
+      - name: Build
+        shell: pwsh
+        run: cmake --build build --config Release --parallel
+
+      - name: Test two-way input
+        shell: bash
+        run: |
+          export PATH="$PWD/ext/openssl/windows/x64/bin:$PATH"
+          build/bin/Release/unittests.exe --gtest_filter='ServerClientInputTests.*'
+
+      - name: Package
+        shell: bash
+        run: |
+          qt=deps/Qt/5.15.2/msvc2019_64
+          mkdir -p package/platforms
+          cp build/bin/Release/{barrier,barrierc,barrierd,barriers}.exe package/
+          cp "$qt"/bin/Qt5{Core,Gui,Network,Widgets}.dll package/
+          cp "$qt"/plugins/platforms/qwindows.dll package/platforms/
+          cp ext/openssl/windows/x64/bin/* package/
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: barrier-two-way-windows
+          path: package
+          if-no-files-found: error
+
+      # after the upload so that an unrelated failure doesn't hold back the build
+      - name: Run all unit tests
+        shell: bash
+        run: |
+          export PATH="$PWD/ext/openssl/windows/x64/bin:$PATH"
+          build/bin/Release/unittests.exe
+
+  arch:
+    name: Arch Linux
+    runs-on: ubuntu-24.04
+    container: archlinux:latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    steps:
+      # git has to be there before the checkout
+      - name: Install packages
+        run: >
+          pacman -Syu --noconfirm --needed
+          base-devel git cmake curl openssl avahi qt5-base
+          libice libsm libx11 libxext libxi libxinerama libxrandr libxtst
+          glib2 libei libxkbcommon
+
+      - uses: actions/checkout@v7
+
+      - name: Get source dependencies
+        run: |
+          git config --global --add safe.directory '*'
+          git submodule update --init ext/gulrak-filesystem
+          git clone --depth 1 --branch "$GTEST_TAG" https://github.com/google/googletest.git deps/googletest
+          mkdir -p ext/gtest ext/gmock
+          cp -r deps/googletest/googletest/. ext/gtest/
+          cp -r deps/googletest/googlemock/. ext/gmock/
+
+      # CMake 4 refuses projects that ask for a version before 3.5 without this
+      - name: Configure
+        run: >
+          cmake -S . -B build
+          -D CMAKE_BUILD_TYPE=Release
+          -D CMAKE_POLICY_VERSION_MINIMUM=3.5
+
+      # without these the build succeeds but clients can't send input
+      - name: Check that XInput 2 and the Wayland libraries were found
+        run: |
+          grep -E '^#define HAVE_XI2 1' build/src/lib/config.h
+          grep -E '^#define HAVE_PORTAL_CAPTURE 1' build/src/lib/config.h
+
+      - name: Build
+        run: cmake --build build --parallel "$(nproc)"
+
+      - name: Test two-way input
+        run: build/bin/unittests --gtest_filter='ServerClientInputTests.*'
+
+      # a tar file because artifacts lose the executable permission
+      - name: Package
+        run: |
+          cmake --install build --prefix "$PWD/package/barrier-two-way"
+          tar -C package -czf barrier-two-way-arch.tar.gz barrier-two-way
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: barrier-two-way-arch
+          path: barrier-two-way-arch.tar.gz
+          if-no-files-found: error
+
+      # after the upload so that an unrelated failure doesn't hold back the build
+      - name: Run all unit tests
+        run: build/bin/unittests

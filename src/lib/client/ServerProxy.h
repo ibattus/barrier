@@ -20,6 +20,7 @@
 
 #include "barrier/clipboard_types.h"
 #include "barrier/key_types.h"
+#include "barrier/mouse_types.h"
 #include "base/Event.h"
 #include "base/Stopwatch.h"
 
@@ -50,6 +51,17 @@ public:
     void                onInfoChanged();
     bool                onGrabClipboard(ClipboardID);
     void                onClipboardChanged(ClipboardID, const IClipboard*);
+
+    //! Send input from this client's own keyboard and mouse
+    void                sendMouseMove(SInt32 x, SInt32 y);
+    void                sendMouseRelativeMove(SInt32 dx, SInt32 dy);
+    void                sendMouseDown(ButtonID);
+    void                sendMouseUp(ButtonID);
+    void                sendMouseWheel(SInt32 xDelta, SInt32 yDelta);
+    void                sendKeyDown(KeyID, KeyModifierMask, KeyButton);
+    void                sendKeyRepeat(KeyID, KeyModifierMask,
+                            SInt32 count, KeyButton);
+    void                sendKeyUp(KeyID, KeyModifierMask, KeyButton);
 
     //@}
 

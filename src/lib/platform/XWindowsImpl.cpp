@@ -490,6 +490,22 @@ int XWindowsImpl::XISelectEvents(Display* display, Window w, XIEventMask* masks,
     return ::XISelectEvents(display, w, masks, num_masks);
 }
 
+Status XWindowsImpl::XIQueryVersion(Display* display, int* major, int* minor)
+{
+    return ::XIQueryVersion(display, major, minor);
+}
+
+XIDeviceInfo* XWindowsImpl::XIQueryDevice(Display* display, int device_id,
+                                          int* num_devices)
+{
+    return ::XIQueryDevice(display, device_id, num_devices);
+}
+
+void XWindowsImpl::XIFreeDeviceInfo(XIDeviceInfo* info)
+{
+    ::XIFreeDeviceInfo(info);
+}
+
 Atom XWindowsImpl::XInternAtom(Display* display, _Xconst char* atom_name,
                                Bool only_if_exists)
 {

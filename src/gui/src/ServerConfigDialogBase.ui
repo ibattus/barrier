@@ -542,6 +542,16 @@ Double click on a screen to edit its settings.</string>
             </property>
            </widget>
           </item>
+          <item row="7" column="0">
+           <widget class="QCheckBox" name="m_pCheckBoxClientInput">
+            <property name="toolTip">
+             <string>Lets the keyboard and mouse of any connected client control this computer.</string>
+            </property>
+            <property name="text">
+             <string>Let clients control this computer (two-way)</string>
+            </property>
+           </widget>
+          </item>
          </layout>
         </widget>
        </item>

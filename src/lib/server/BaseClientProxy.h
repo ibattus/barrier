@@ -40,6 +40,13 @@ public:
     */
     void                setJumpCursorPos(SInt32 x, SInt32 y);
 
+    //! Start input relay
+    /*!
+    Tell the client to capture its own keyboard and mouse and send us what
+    they do until the next \c enter().  Does nothing by default.
+    */
+    virtual void        startInputRelay() { }
+
     //@}
     //! @name accessors
     //@{

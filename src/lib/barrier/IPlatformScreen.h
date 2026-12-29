@@ -133,6 +133,15 @@ public:
     //! Change dragging status
     virtual void        setDraggingStarted(bool started) = 0;
 
+    //! Start capturing local input on a secondary screen
+    /*!
+    Grab the local keyboard and mouse and report what they do using the
+    \c IPrimaryScreen and \c IKeyState events until the next \c enter(),
+    \c disable() or \c resetOptions().  Returns false if the screen can't
+    do that.
+    */
+    virtual bool        startInputRelay() = 0;
+
     //@}
     //! @name accessors
     //@{

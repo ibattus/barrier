@@ -281,6 +281,11 @@ ServerProxy::parseMessage(const UInt8* code)
         leave();
     }
 
+    else if (memcmp(code, kMsgCCaptureInput, 4) == 0) {
+        LOG((CLOG_DEBUG1 "recv capture input"));
+        m_client->startInputRelay();
+    }
+
     else if (memcmp(code, kMsgCClipboard, 4) == 0) {
         grabClipboard();
     }
@@ -376,6 +381,55 @@ ServerProxy::onClipboardChanged(ClipboardID id, const IClipboard* clipboard)
     LOG((CLOG_DEBUG "sending clipboard %d seqnum=%d", id, m_seqNum));
 
     StreamChunker::sendClipboard(data, data.size(), id, m_seqNum, m_events, this);
+}
+
+void
+ServerProxy::sendMouseMove(SInt32 x, SInt32 y)
+{
+    ProtocolUtil::writef(m_stream, kMsgDMouseMove, x, y);
+}
+
+void
+ServerProxy::sendMouseRelativeMove(SInt32 dx, SInt32 dy)
+{
+    ProtocolUtil::writef(m_stream, kMsgDMouseRelMove, dx, dy);
+}
+
+void
+ServerProxy::sendMouseDown(ButtonID id)
+{
+    ProtocolUtil::writef(m_stream, kMsgDMouseDown, id);
+}
+
+void
+ServerProxy::sendMouseUp(ButtonID id)
+{
+    ProtocolUtil::writef(m_stream, kMsgDMouseUp, id);
+}
+
+void
+ServerProxy::sendMouseWheel(SInt32 xDelta, SInt32 yDelta)
+{
+    ProtocolUtil::writef(m_stream, kMsgDMouseWheel, xDelta, yDelta);
+}
+
+void
+ServerProxy::sendKeyDown(KeyID id, KeyModifierMask mask, KeyButton button)
+{
+    ProtocolUtil::writef(m_stream, kMsgDKeyDown, id, mask, button);
+}
+
+void
+ServerProxy::sendKeyRepeat(KeyID id, KeyModifierMask mask,
+                SInt32 count, KeyButton button)
+{
+    ProtocolUtil::writef(m_stream, kMsgDKeyRepeat, id, mask, count, button);
+}
+
+void
+ServerProxy::sendKeyUp(KeyID id, KeyModifierMask mask, KeyButton button)
+{
+    ProtocolUtil::writef(m_stream, kMsgDKeyUp, id, mask, button);
 }
 
 void

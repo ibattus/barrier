@@ -174,6 +174,20 @@ public:
     */
     void                mouseWheel(SInt32 xDelta, SInt32 yDelta);
 
+    //! Start capturing local input
+    /*!
+    Secondary screens only.  Grab the local keyboard and mouse and report
+    what they do until the screen is entered again.  Returns false if
+    that's not possible.
+    */
+    bool                startInputRelay();
+
+    //! Synchronize key state
+    /*!
+    Update our idea of which keys and modifiers are down.
+    */
+    void                syncKeyState();
+
     //! Notify of options changes
     /*!
     Resets all options to their default values.

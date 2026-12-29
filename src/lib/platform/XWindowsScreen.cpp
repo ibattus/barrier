@@ -18,6 +18,7 @@
 
 #include "platform/XWindowsScreen.h"
 
+#include "platform/PortalInputCapture.h"
 #include "platform/XWindowsClipboard.h"
 #include "platform/XWindowsEventQueueBuffer.h"
 #include "platform/XWindowsKeyState.h"
@@ -38,6 +39,17 @@
 #include <algorithm>
 
 static int xi_opcode;
+
+// returns true if the X server is only there to show X11 programs on a
+// Wayland desktop
+static bool
+isWaylandDesktop()
+{
+	const char* display = std::getenv("WAYLAND_DISPLAY");
+	const char* session = std::getenv("XDG_SESSION_TYPE");
+	return ((display != NULL && display[0] != '\0') ||
+			(session != NULL && strcmp(session, "wayland") == 0));
+}
 
 //
 // XWindowsScreen
@@ -88,6 +100,10 @@ XWindowsScreen::XWindowsScreen(
 	m_preserveFocus(false),
 	m_xkb(false),
 	m_xi2detected(false),
+	m_clientInput(false),
+	m_clientInputSides(0),
+	m_xFake(0), m_yFake(0),
+	m_relaying(false),
 	m_xrandr(false),
 	m_events(events),
 	PlatformScreen(events)
@@ -169,6 +185,9 @@ XWindowsScreen::~XWindowsScreen()
 	assert(s_screen  != NULL);
 	assert(m_display != NULL);
 
+	// this adds events from another thread so it goes before the buffer
+	m_portalCapture.reset();
+
 	m_events->adoptBuffer(NULL);
 	m_events->removeHandler(Event::kSystem, m_events->getSystemTarget());
 	for (ClipboardID id = 0; id < kClipboardEnd; ++id) {
@@ -220,6 +239,9 @@ XWindowsScreen::enable()
 void
 XWindowsScreen::disable()
 {
+	// if the server comes back then it'll send its options again
+	enableClientInput(0);
+
 	// release input context focus
 	if (m_ic != NULL) {
         m_impl->XUnsetICFocus(m_ic);
@@ -238,6 +260,9 @@ XWindowsScreen::disable()
 void
 XWindowsScreen::enter()
 {
+	// the cursor is back on this screen so our keyboard and mouse are too
+	stopInputRelay();
+
 	screensaver(false);
 
 	// release input context focus
@@ -334,7 +359,9 @@ XWindowsScreen::leave()
 	if (m_isPrimary) {
 		warpCursor(m_xCenter, m_yCenter);
 	}
-	else {
+	else if (!m_portalCapture || !m_portalCapture->isCapturing()) {
+		// while the desktop sends all input to us that includes what we
+		// synthesize so this would move the cursor on the other screen.
 		fakeMouseMove(m_xCenter, m_yCenter);
 	}
 
@@ -415,6 +442,7 @@ XWindowsScreen::screensaver(bool activate)
 void
 XWindowsScreen::resetOptions()
 {
+	enableClientInput(0);
 	m_xtestIsXineramaUnaware = true;
 	m_preserveFocus = false;
 }
@@ -430,6 +458,9 @@ XWindowsScreen::setOptions(const OptionsList& options)
 		else if (options[i] == kOptionScreenPreserveFocus) {
 			m_preserveFocus = (options[i + 1] != 0);
 			LOG((CLOG_DEBUG1 "Preserve Focus = %s", m_preserveFocus ? "true" : "false"));
+		}
+		else if (options[i] == kOptionClientInput) {
+			enableClientInput(options[i + 1]);
 		}
 	}
 }
@@ -805,6 +836,9 @@ XWindowsScreen::fakeMouseButton(ButtonID button, bool press)
 void
 XWindowsScreen::fakeMouseMove(SInt32 x, SInt32 y)
 {
+	m_xFake = x;
+	m_yFake = y;
+
 	if (m_xinerama && m_xtestIsXineramaUnaware) {
         m_impl->XWarpPointer(m_display, None, m_root, 0, 0, 0, 0, x, y);
 	}
@@ -1136,7 +1170,7 @@ XWindowsScreen::handleSystemEvent(const Event& event, void*)
 
 	// update key state
 	bool isRepeat = false;
-	if (m_isPrimary) {
+	if (isCapturing()) {
 		if (xevent->type == KeyRelease) {
 			// check if this is a key repeat by getting the next
 			// KeyPress event that has the same key and time as
@@ -1153,7 +1187,10 @@ XWindowsScreen::handleSystemEvent(const Event& event, void*)
 							(XPointer)&filter) == True);
 		}
 
-		if (xevent->type == KeyPress || xevent->type == KeyRelease) {
+		// the rest is only for the primary screen.  a secondary screen's
+		// key state is for the keys that the server presses.
+		if (m_isPrimary &&
+			(xevent->type == KeyPress || xevent->type == KeyRelease)) {
 			if (xevent->xkey.window == m_root) {
 				// this is a hot key
 				onHotKey(xevent->xkey, isRepeat);
@@ -1224,6 +1261,15 @@ XWindowsScreen::handleSystemEvent(const Event& event, void*)
 				cookie->type == GenericEvent &&
 				cookie->extension == xi_opcode) {
 			if (cookie->evtype == XI_RawMotion) {
+				if (!m_isPrimary) {
+					// while relaying we get what we need from the grab
+					if (!m_relaying) {
+						onLocalMotion(*static_cast<XIRawEvent*>(cookie->data));
+					}
+					m_impl->XFreeEventData(m_display, cookie);
+					return;
+				}
+
 				// Get current pointer's position
 				Window root, child;
 				XMotionEvent xmotion;
@@ -1263,7 +1309,7 @@ XWindowsScreen::handleSystemEvent(const Event& event, void*)
 		break;
 
 	case LeaveNotify:
-		if (!m_isPrimary) {
+		if (!isCapturing()) {
 			// mouse moved out of hider window somehow.  hide the window.
             m_impl->XUnmapWindow(m_display, m_window);
 		}
@@ -1328,31 +1374,31 @@ XWindowsScreen::handleSystemEvent(const Event& event, void*)
 		break;
 
 	case KeyPress:
-		if (m_isPrimary) {
+		if (isCapturing()) {
 			onKeyPress(xevent->xkey);
 		}
 		return;
 
 	case KeyRelease:
-		if (m_isPrimary) {
+		if (isCapturing()) {
 			onKeyRelease(xevent->xkey, isRepeat);
 		}
 		return;
 
 	case ButtonPress:
-		if (m_isPrimary) {
+		if (isCapturing()) {
 			onMousePress(xevent->xbutton);
 		}
 		return;
 
 	case ButtonRelease:
-		if (m_isPrimary) {
+		if (isCapturing()) {
 			onMouseRelease(xevent->xbutton);
 		}
 		return;
 
 	case MotionNotify:
-		if (m_isPrimary) {
+		if (isCapturing()) {
 			onMouseMove(xevent->xmotion);
 		}
 		return;
@@ -1386,11 +1432,15 @@ XWindowsScreen::handleSystemEvent(const Event& event, void*)
 
 				// requery/recalculate the screen shape
 				saveShape();
+				if (m_portalCapture && m_clientInput) {
+					m_portalCapture->arm(m_clientInputSides,
+										m_x, m_y, m_w, m_h);
+				}
 
 				// we need to resize m_window, otherwise we'll get a weird problem where moving
 				// off the server onto the client causes the pointer to warp to the
 				// center of the server (so you can't move the pointer off the server)
-				if (m_isPrimary) {
+				if (isCapturing()) {
                     m_impl->XMoveWindow(m_display, m_window, m_x, m_y);
                     m_impl->XResizeWindow(m_display, m_window, m_w, m_h);
 				}
@@ -2005,6 +2055,125 @@ XWindowsScreen::grabMouseAndKeyboard()
 	return true;
 }
 
+bool
+XWindowsScreen::startInputRelay()
+{
+	assert(!m_isPrimary);
+
+	if (!m_clientInput || m_isOnScreen) {
+		return false;
+	}
+	if (m_portalCapture) {
+		return m_portalCapture->startForwarding();
+	}
+	if (m_relaying) {
+		return true;
+	}
+
+	// enter() restores this.  leave() has already saved it if the server
+	// just moved the cursor off this screen, but not if the user has been
+	// using this screen directly since then.
+	Window focus;
+	int revert;
+	m_impl->XGetInputFocus(m_display, &focus, &revert);
+	if (focus != m_window) {
+		m_lastFocus       = focus;
+		m_lastFocusRevert = revert;
+	}
+
+	// the grab confines the mouse to our window so the window has to cover
+	// the screen or the mouse can't move
+	m_impl->XMoveWindow(m_display, m_window, m_x, m_y);
+	m_impl->XResizeWindow(m_display, m_window, m_w, m_h);
+	m_impl->XMapRaised(m_display, m_window);
+
+	// set this first so stopInputRelay() undoes the above
+	m_relaying = true;
+	if (!grabMouseAndKeyboard()) {
+		stopInputRelay();
+		return false;
+	}
+
+	// we measure motion from the center
+	warpCursor(m_xCenter, m_yCenter);
+
+	LOG((CLOG_INFO "capturing local keyboard and mouse"));
+	return true;
+}
+
+void
+XWindowsScreen::stopInputRelay()
+{
+	if (m_portalCapture) {
+		// the server moves the cursor to where it enters before it enters
+		m_portalCapture->release(m_xFake, m_yFake);
+		return;
+	}
+	if (!m_relaying) {
+		return;
+	}
+	m_relaying = false;
+
+	// unmapping the window also ungrabs the mouse and keyboard.  go back to
+	// being a cursor hider.
+	m_impl->XUnmapWindow(m_display, m_window);
+	m_impl->XMoveWindow(m_display, m_window, m_xCenter, m_yCenter);
+	m_impl->XResizeWindow(m_display, m_window, 1, 1);
+	m_impl->XFlush(m_display);
+
+	LOG((CLOG_INFO "released local keyboard and mouse"));
+}
+
+void
+XWindowsScreen::enableClientInput(UInt32 sides)
+{
+	if (m_isPrimary) {
+		return;
+	}
+	m_clientInputSides = sides;
+	if (sides == 0) {
+		if (m_portalCapture) {
+			m_portalCapture->disarm();
+		}
+		else {
+			stopInputRelay();
+		}
+		m_clientInput = false;
+		return;
+	}
+
+	if (isWaylandDesktop()) {
+		if (!m_portalCapture) {
+			m_portalCapture.reset(
+				new PortalInputCapture(m_events, getEventTarget()));
+		}
+		m_portalCapture->arm(sides, m_x, m_y, m_w, m_h);
+		m_clientInput = true;
+		return;
+	}
+
+#ifdef HAVE_XI2
+	if (!m_xi2detected && detectXI2()) {
+		// before 2.2 we can't tell which device an event came from so we
+		// can't tell the user's input from the server's
+		int major = 2, minor = 2;
+		if (m_impl->XIQueryVersion(m_display, &major, &minor) == Success &&
+			(major > 2 || (major == 2 && minor >= 2))) {
+			m_xi2detected = true;
+			selectXIRawMotion();
+		}
+	}
+#endif
+
+	m_clientInput = m_xi2detected;
+	if (m_clientInput) {
+		LOG((CLOG_NOTE "this screen's keyboard and mouse can control other screens"));
+	}
+	else {
+		LOG((CLOG_WARN "this screen's keyboard and mouse can't control other screens: need XInput 2.2"));
+	}
+}
+
 void
 XWindowsScreen::refreshKeyboard(XEvent* event)
 {
@@ -2075,5 +2244,108 @@ XWindowsScreen::selectXIRawMotion()
 	XISetMask(mask.mask, XI_RawMotion);
     m_impl->XISelectEvents(m_display, DefaultRootWindow(m_display), &mask, 1);
 	free(mask.mask);
+}
+#endif
+
+#ifdef HAVE_XI2
+void
+XWindowsScreen::onLocalMotion(const XIRawEvent& raw)
+{
+	if (!m_clientInput || !isLocalMouse(raw.sourceid)) {
+		return;
+	}
+
+	// get motion delta.  only values that changed are in the list.  the
+	// first two are x and y, the rest are scrolling.
+	double delta[2]     = { 0.0, 0.0 };
+	const double* value = raw.valuators.values;
+	for (int i = 0; i < 2 && i < 8 * raw.valuators.mask_len; ++i) {
+		if (XIMaskIsSet(raw.valuators.mask, i)) {
+			delta[i] = *value++;
+		}
+	}
+	if (delta[0] == 0.0 && delta[1] == 0.0) {
+		return;
+	}
+
+	Window root, child;
+	int x, y, xWindow, yWindow;
+	unsigned int state;
+	if (!m_impl->XQueryPointer(m_display, m_root, &root, &child,
+								&x, &y, &xWindow, &yWindow, &state)) {
+		return;
+	}
+
+	// don't leave the screen in the middle of a drag
+	if ((state & (Button1Mask | Button2Mask | Button3Mask)) != 0) {
+		return;
+	}
+
+	// the cursor can't go past the edge but the mouse can.  report that as
+	// a position that's just off the screen.
+	bool pushing = true;
+	if (x <= m_x && delta[0] < 0.0) {
+		x = m_x - 1;
+	}
+	else if (x >= m_x + m_w - 1 && delta[0] > 0.0) {
+		x = m_x + m_w;
+	}
+	else if (y <= m_y && delta[1] < 0.0) {
+		y = m_y - 1;
+	}
+	else if (y >= m_y + m_h - 1 && delta[1] > 0.0) {
+		y = m_y + m_h;
+	}
+	else {
+		pushing = false;
+	}
+
+	// the server has to know where the cursor is if it's on this screen.
+	// otherwise the user is just using this computer and the server only
+	// cares if they're trying to leave.
+	if (m_isOnScreen || pushing) {
+		sendEvent(m_events->forIPrimaryScreen().motionOnPrimary(),
+							MotionInfo::alloc(x, y));
+	}
+}
+
+bool
+XWindowsScreen::isLocalMouse(int deviceID)
+{
+	std::map<int, bool>::const_iterator known = m_localMice.find(deviceID);
+	if (known != m_localMice.end()) {
+		return known->second;
+	}
+
+	bool isLocal = false;
+	{
+		// the device may have just been unplugged so ignore errors
+		XWindowsUtil::ErrorLock lock(m_display);
+		int count          = 0;
+		XIDeviceInfo* info = m_impl->XIQueryDevice(m_display, deviceID, &count);
+		if (info != NULL) {
+			// everything we synthesize comes from the XTEST device
+			isLocal = (count > 0 && strstr(info->name, "XTEST") == NULL);
+
+			// we can't tell if the user is pushing against an edge if the
+			// device reports positions, like a touch screen does
+			for (int i = 0; isLocal && i < info->num_classes; ++i) {
+				if (info->classes[i]->type == XIValuatorClass) {
+					const XIValuatorClassInfo* valuator =
+						reinterpret_cast<const XIValuatorClassInfo*>(
+							info->classes[i]);
+					if (valuator->number < 2 &&
+						valuator->mode == XIModeAbsolute) {
+						isLocal = false;
+					}
+				}
+			}
+			LOG((CLOG_DEBUG1 "pointer %d \"%s\" is%s a local mouse", deviceID, info->name, isLocal ? "" : " not"));
+			m_impl->XIFreeDeviceInfo(info);
+		}
+	}
+
+	m_localMice[deviceID] = isLocal;
+	return isLocal;
 }
 #endif

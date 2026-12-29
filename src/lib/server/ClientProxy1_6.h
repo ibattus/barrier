@@ -31,6 +31,10 @@ public:
 
     virtual void        setClipboard(ClipboardID id, const IClipboard* clipboard);
     virtual bool        recvClipboard();
+    virtual void        startInputRelay();
+
+protected:
+    virtual bool        parseMessage(const UInt8* code);
 
 private:
     void                handleClipboardSendingEvent(const Event&, void*);

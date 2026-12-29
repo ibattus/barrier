@@ -205,7 +205,6 @@ void
 Screen::keyRepeat(KeyID id,
                 KeyModifierMask mask, SInt32 count, KeyButton button)
 {
-    assert(!m_isPrimary);
     m_screen->fakeKeyRepeat(id, mask, count, button);
 }
 
@@ -237,15 +236,31 @@ Screen::mouseMove(SInt32 x, SInt32 y)
 void
 Screen::mouseRelativeMove(SInt32 dx, SInt32 dy)
 {
-    assert(!m_isPrimary);
     m_screen->fakeMouseRelativeMove(dx, dy);
 }
 
 void
 Screen::mouseWheel(SInt32 xDelta, SInt32 yDelta)
 {
-    assert(!m_isPrimary);
     m_screen->fakeMouseWheel(xDelta, yDelta);
+}
+
+bool
+Screen::startInputRelay()
+{
+    assert(!m_isPrimary);
+
+    // the cursor is on this screen so there's nothing to relay
+    if (m_entered) {
+        return false;
+    }
+    return m_screen->startInputRelay();
+}
+
+void
+Screen::syncKeyState()
+{
+    m_screen->updateKeyState();
 }
 
 void

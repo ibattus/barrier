@@ -85,6 +85,13 @@ public:
     */
     virtual void        handshakeComplete();
 
+    //! Capture this screen's own keyboard and mouse
+    /*!
+    The user pushed the cursor off this screen with its own mouse.  Send
+    what the keyboard and mouse do to the server until the next \c enter().
+    */
+    void                startInputRelay();
+
     //! Received drag information
     void dragInfoReceived(UInt32 fileNum, std::string data);
 
@@ -185,6 +192,14 @@ private:
     void                handleDisconnected(const Event&, void*);
     void                handleShapeChanged(const Event&, void*);
     void                handleClipboardGrabbed(const Event&, void*);
+    void                handleLocalMotion(const Event&, void*);
+    void                handleRelayMotion(const Event&, void*);
+    void                handleRelayButtonDown(const Event&, void*);
+    void                handleRelayButtonUp(const Event&, void*);
+    void                handleRelayWheel(const Event&, void*);
+    void                handleRelayKeyDown(const Event&, void*);
+    void                handleRelayKeyRepeat(const Event&, void*);
+    void                handleRelayKeyUp(const Event&, void*);
     void                handleHello(const Event&, void*);
     void                handleSuspend(const Event& event, void*);
     void                handleResume(const Event& event, void*);

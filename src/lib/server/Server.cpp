@@ -393,22 +393,10 @@ std::string Server::getName(const BaseClientProxy* client) const
 UInt32
 Server::getActivePrimarySides() const
 {
-	UInt32 sides = 0;
-	if (!isLockedToScreenServer()) {
-		if (hasAnyNeighbor(m_primaryClient, kLeft)) {
-			sides |= kLeftMask;
-		}
-		if (hasAnyNeighbor(m_primaryClient, kRight)) {
-			sides |= kRightMask;
-		}
-		if (hasAnyNeighbor(m_primaryClient, kTop)) {
-			sides |= kTopMask;
-		}
-		if (hasAnyNeighbor(m_primaryClient, kBottom)) {
-			sides |= kBottomMask;
-		}
+	if (isLockedToScreenServer()) {
+		return 0;
 	}
-	return sides;
+	return getNeighborSides(m_primaryClient);
 }
 
 bool
@@ -478,6 +466,11 @@ Server::switchScreen(BaseClientProxy* dst,
 	// since that's a waste of time we skip that and just warp the
 	// mouse.
 	if (m_active != dst) {
+		BaseClientProxy* const src = m_active;
+
+		// don't leave keys and buttons stuck on the screen we're leaving
+		releaseRelayedInput();
+
 		// leave active screen
 		if (!m_active->leave()) {
 			// cannot leave screen
@@ -515,6 +508,12 @@ Server::switchScreen(BaseClientProxy* dst,
 			}
 		}
 
+		// if the client's own mouse pushed the cursor off its screen then
+		// that mouse has to keep moving the cursor
+		if (src == m_inputSource && !forScreensaver) {
+			src->startInputRelay();
+		}
+
 		Server::SwitchToScreenInfo* info =
 			Server::SwitchToScreenInfo::alloc(m_active->getName());
 		m_events->addEvent(Event(m_events->forServer().screenSwitched(), this, info));
@@ -528,6 +527,9 @@ void
 Server::jumpToScreen(BaseClientProxy* newScreen)
 {
 	assert(newScreen != NULL);
+
+	// this isn't the user pushing the cursor off the screen
+	m_inputSource = NULL;
 
 	// record the current cursor position on the active screen
 	m_active->setJumpCursorPos(m_x, m_y);
@@ -590,6 +592,25 @@ Server::hasAnyNeighbor(BaseClientProxy* client, EDirection dir) const
 	assert(client != NULL);
 
 	return m_config->hasNeighbor(getName(client), dir);
+}
+
+UInt32
+Server::getNeighborSides(BaseClientProxy* client) const
+{
+	UInt32 sides = 0;
+	if (hasAnyNeighbor(client, kLeft)) {
+		sides |= kLeftMask;
+	}
+	if (hasAnyNeighbor(client, kRight)) {
+		sides |= kRightMask;
+	}
+	if (hasAnyNeighbor(client, kTop)) {
+		sides |= kTopMask;
+	}
+	if (hasAnyNeighbor(client, kBottom)) {
+		sides |= kBottomMask;
+	}
+	return sides;
 }
 
 BaseClientProxy*
@@ -1117,8 +1138,14 @@ Server::sendOptions(BaseClientProxy* client) const
 		optionsList.reserve(optionsList.size() + 2 * options->size());
 		for (Config::ScreenOptions::const_iterator index = options->begin();
 									index != options->end(); ++index) {
+			UInt32 value = static_cast<UInt32>(index->second);
+			if (index->first == kOptionClientInput && value != 0) {
+				// some clients have to say in advance which edges of their
+				// screen the user may push the cursor over
+				value = getNeighborSides(client);
+			}
 			optionsList.push_back(index->first);
-			optionsList.push_back(static_cast<UInt32>(index->second));
+			optionsList.push_back(value);
 		}
 	}
 
@@ -1140,6 +1167,7 @@ Server::processOptions()
 	m_switchNeedsAlt = false;		// doesn't work correct.
 
 	bool newRelativeMoves = m_relativeMoves;
+	bool newClientInput   = false;
 	for (Config::ScreenOptions::const_iterator index = options->begin();
 								index != options->end(); ++index) {
 		const OptionID id       = index->first;
@@ -1177,11 +1205,23 @@ Server::processOptions()
 				LOG((CLOG_NOTE "clipboard sharing is disabled"));
 			}
 		}
+		else if (id == kOptionClientInput) {
+			newClientInput = (value != 0);
+		}
 	}
 	if (m_relativeMoves && !newRelativeMoves) {
 		stopRelativeMoves();
 	}
 	m_relativeMoves = newRelativeMoves;
+
+	if (m_clientInput && !newClientInput) {
+		releaseRelayedInput();
+		m_inputSource = NULL;
+	}
+	if (newClientInput) {
+		LOG((CLOG_NOTE "clients may control this screen"));
+	}
+	m_clientInput = newClientInput;
 }
 
 void
@@ -1325,6 +1365,7 @@ Server::handleMotionPrimaryEvent(const Event& event, void*)
 {
 	IPlatformScreen::MotionInfo* info =
 		static_cast<IPlatformScreen::MotionInfo*>(event.getData());
+	m_inputSource = NULL;
 	onMouseMovePrimary(info->m_x, info->m_y);
 }
 
@@ -1333,6 +1374,7 @@ Server::handleMotionSecondaryEvent(const Event& event, void*)
 {
 	IPlatformScreen::MotionInfo* info =
 		static_cast<IPlatformScreen::MotionInfo*>(event.getData());
+	m_inputSource = NULL;
 	onMouseMoveSecondary(info->m_x, info->m_y);
 }
 
@@ -1887,7 +1929,7 @@ Server::sendDragInfo(BaseClientProxy* newScreen)
 }
 
 void
-Server::onMouseMoveSecondary(SInt32 dx, SInt32 dy)
+Server::onMouseMoveSecondary(SInt32 dx, SInt32 dy, bool cursorAlreadyMoved)
 {
 	LOG((CLOG_DEBUG2 "onMouseMoveSecondary %+d,%+d", dx, dy));
 
@@ -1904,7 +1946,7 @@ Server::onMouseMoveSecondary(SInt32 dx, SInt32 dy)
 	// the mouse isn't actually moving because we're expecting some
 	// program on the secondary screen to warp the mouse on us, so we
 	// have no idea where it really is.
-	if (m_relativeMoves && isLockedToScreenServer()) {
+	if (!cursorAlreadyMoved && m_relativeMoves && isLockedToScreenServer()) {
 		LOG((CLOG_DEBUG2 "relative move on %s by %d,%d", getName(m_active).c_str(), dx, dy));
 		m_active->mouseRelativeMove(dx, dy);
 		return;
@@ -2047,8 +2089,9 @@ Server::onMouseMoveSecondary(SInt32 dx, SInt32 dy)
 			LOG((CLOG_DEBUG2 "clamp to bottom of \"%s\"", getName(m_active).c_str()));
 		}
 
-		// warp cursor if it moved.
-		if (m_x != xOld || m_y != yOld) {
+		// warp cursor if it moved.  if the client moved it then we're just
+		// catching up.
+		if (!cursorAlreadyMoved && (m_x != xOld || m_y != yOld)) {
 			LOG((CLOG_DEBUG2 "move on %s to %d,%d", getName(m_active).c_str(), m_x, m_y));
 			m_active->mouseMove(m_x, m_y);
 		}
@@ -2063,6 +2106,247 @@ Server::onMouseWheel(SInt32 xDelta, SInt32 yDelta)
 
 	// relay
 	m_active->mouseWheel(xDelta, yDelta);
+}
+
+bool
+Server::isClientInputAllowed(BaseClientProxy* client) const
+{
+	// a client can send input before we've adopted it and after we've
+	// started closing it
+	return (m_clientInput &&
+			m_activeSaver == NULL &&
+			m_clientSet.count(client) != 0);
+}
+
+bool
+Server::isRelaying(BaseClientProxy* client) const
+{
+	// if the cursor is on the client's own screen then it sent the input
+	// before it found that out.  it has stopped capturing by now so it'll
+	// never send us the matching key or button release.
+	return (isClientInputAllowed(client) && client != m_active);
+}
+
+void
+Server::releaseRelayedInput()
+{
+	const std::map<KeyButton, KeyID> keys = m_relayedKeys;
+	const std::set<ButtonID> buttons      = m_relayedButtons;
+	m_relayedKeys.clear();
+	m_relayedButtons.clear();
+
+	for (std::map<KeyButton, KeyID>::const_iterator index = keys.begin();
+								index != keys.end(); ++index) {
+		if (m_active == m_primaryClient) {
+			m_primaryClient->injectKeyUp(index->second, 0, index->first);
+		}
+		else {
+			m_active->keyUp(index->second, 0, index->first);
+		}
+	}
+	for (std::set<ButtonID>::const_iterator index = buttons.begin();
+								index != buttons.end(); ++index) {
+		if (m_active == m_primaryClient) {
+			m_primaryClient->injectMouseUp(*index);
+		}
+		else {
+			m_active->mouseUp(*index);
+		}
+	}
+}
+
+void
+Server::forgetInputSource(BaseClientProxy* client)
+{
+	if (client == m_active) {
+		// the screen with the pressed keys is going away
+		m_relayedKeys.clear();
+		m_relayedButtons.clear();
+	}
+	else if (client == m_inputSource || !client->isPrimary()) {
+		// we don't track which client pressed what.  releasing too much
+		// is better than leaving something stuck.
+		releaseRelayedInput();
+	}
+	if (client == m_inputSource) {
+		m_inputSource = NULL;
+	}
+}
+
+void
+Server::onClientMouseMove(BaseClientProxy* client, SInt32 x, SInt32 y)
+{
+	LOG((CLOG_DEBUG2 "onClientMouseMove \"%s\" %d,%d", getName(client).c_str(), x, y));
+
+	if (!isClientInputAllowed(client)) {
+		return;
+	}
+
+	if (client == m_active) {
+		// follow the cursor.  this switches screens, and has the client
+		// start relaying, if the cursor was pushed over an edge.
+		m_inputSource = client;
+		onMouseMoveSecondary(x - m_x, y - m_y, true);
+		return;
+	}
+
+	// the cursor is on some other screen but someone is using this
+	// client directly.  that's none of our business until they push the
+	// client's own cursor over an edge.
+	SInt32 cx, cy, cw, ch;
+	client->getShape(cx, cy, cw, ch);
+	EDirection dir;
+	if (x < cx) {
+		dir = kLeft;
+	}
+	else if (x >= cx + cw) {
+		dir = kRight;
+	}
+	else if (y < cy) {
+		dir = kTop;
+	}
+	else if (y >= cy + ch) {
+		dir = kBottom;
+	}
+	else {
+		return;
+	}
+
+	BaseClientProxy* newScreen = mapToNeighbor(client, dir, x, y);
+	if (newScreen == NULL || newScreen == client) {
+		return;
+	}
+	if (isLockedToScreen()) {
+		LOG((CLOG_DEBUG1 "locked to screen"));
+		return;
+	}
+
+	// bring the cursor to where the user is pushing
+	m_inputSource = client;
+	switchScreen(newScreen, x, y, false);
+	if (m_active == newScreen) {
+		client->startInputRelay();
+	}
+}
+
+void
+Server::onClientMouseRelativeMove(BaseClientProxy* client, SInt32 dx, SInt32 dy)
+{
+	if (!isRelaying(client)) {
+		return;
+	}
+
+	m_inputSource = client;
+	if (m_active == m_primaryClient) {
+		m_primaryClient->injectMouseRelativeMove(dx, dy);
+	}
+	else {
+		onMouseMoveSecondary(dx, dy);
+	}
+}
+
+void
+Server::onClientMouseDown(BaseClientProxy* client, ButtonID id)
+{
+	if (!isRelaying(client) || id == kButtonNone || id >= NumButtonIDs) {
+		return;
+	}
+
+	LOG((CLOG_DEBUG1 "onClientMouseDown \"%s\" id=%d", getName(client).c_str(), id));
+	m_relayedButtons.insert(id);
+	if (m_active == m_primaryClient) {
+		m_primaryClient->injectMouseDown(id);
+	}
+	else {
+		m_active->mouseDown(id);
+	}
+}
+
+void
+Server::onClientMouseUp(BaseClientProxy* client, ButtonID id)
+{
+	// ignore releases for presses we didn't see or already released
+	if (!isRelaying(client) || m_relayedButtons.erase(id) == 0) {
+		return;
+	}
+
+	LOG((CLOG_DEBUG1 "onClientMouseUp \"%s\" id=%d", getName(client).c_str(), id));
+	if (m_active == m_primaryClient) {
+		m_primaryClient->injectMouseUp(id);
+	}
+	else {
+		m_active->mouseUp(id);
+	}
+}
+
+void
+Server::onClientMouseWheel(BaseClientProxy* client, SInt32 xDelta, SInt32 yDelta)
+{
+	if (!isRelaying(client)) {
+		return;
+	}
+
+	if (m_active == m_primaryClient) {
+		m_primaryClient->injectMouseWheel(xDelta, yDelta);
+	}
+	else {
+		m_active->mouseWheel(xDelta, yDelta);
+	}
+}
+
+void
+Server::onClientKeyDown(BaseClientProxy* client, KeyID id,
+				KeyModifierMask mask, KeyButton button)
+{
+	// the key state uses button as an index so don't trust it
+	if (!isRelaying(client) || button >= IKeyState::kNumButtons) {
+		return;
+	}
+
+	if (m_active == m_primaryClient) {
+		if (m_relayedKeys.empty()) {
+			m_primaryClient->syncKeyState();
+		}
+		m_relayedKeys[button] = id;
+		m_primaryClient->injectKeyDown(id, mask, button);
+	}
+	else {
+		m_relayedKeys[button] = id;
+		m_active->keyDown(id, mask, button);
+	}
+}
+
+void
+Server::onClientKeyRepeat(BaseClientProxy* client, KeyID id,
+				KeyModifierMask mask, SInt32 count, KeyButton button)
+{
+	if (!isRelaying(client) || m_relayedKeys.count(button) == 0) {
+		return;
+	}
+
+	if (m_active == m_primaryClient) {
+		m_primaryClient->injectKeyRepeat(id, mask, count, button);
+	}
+	else {
+		m_active->keyRepeat(id, mask, count, button);
+	}
+}
+
+void
+Server::onClientKeyUp(BaseClientProxy* client, KeyID id,
+				KeyModifierMask mask, KeyButton button)
+{
+	// ignore releases for presses we didn't see or already released
+	if (!isRelaying(client) || m_relayedKeys.erase(button) == 0) {
+		return;
+	}
+
+	if (m_active == m_primaryClient) {
+		m_primaryClient->injectKeyUp(id, mask, button);
+	}
+	else {
+		m_active->keyUp(id, mask, button);
+	}
 }
 
 void
@@ -2150,6 +2434,8 @@ Server::removeClient(BaseClientProxy* client)
 							client->getEventTarget());
 	m_events->removeHandler(m_events->forClipboard().clipboardChanged(),
 							client->getEventTarget());
+
+	forgetInputSource(client);
 
 	// remove from list
 	m_clients.erase(getName(client));

@@ -256,6 +256,15 @@ if (UNIX)
             list (APPEND libs Xi)
         endif()
 
+        # optional.  without these a client on a Wayland desktop can't let its
+        # own keyboard and mouse control other screens.
+        pkg_check_modules (PORTAL_CAPTURE gio-unix-2.0>=2.66 libei-1.0 xkbcommon)
+        if (PORTAL_CAPTURE_FOUND)
+            set (HAVE_PORTAL_CAPTURE 1)
+            include_directories (SYSTEM ${PORTAL_CAPTURE_INCLUDE_DIRS})
+            list (APPEND libs ${PORTAL_CAPTURE_LIBRARIES})
+        endif()
+
     endif()
 
     # For config.h, set some static values; it may be a good idea to make
