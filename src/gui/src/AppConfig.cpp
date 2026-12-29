@@ -116,10 +116,11 @@ void AppConfig::persistLogDir()
 const QString AppConfig::logFilenameCmd() const
 {
     QString filename = m_LogFilename;
-#if defined(Q_OS_WIN)
-    // wrap in quotes in case username contains spaces.
-    filename = QString("\"%1\"").arg(filename);
-#endif
+    if (m_ProcessMode == Service) {
+        // the service gets a single command line, so wrap in quotes in case username contains
+        // spaces.
+        filename = QString("\"%1\"").arg(filename);
+    }
     return filename;
 }
 
@@ -156,6 +157,9 @@ void AppConfig::loadSettings()
                                         QVariant(static_cast<int>(defaultElevateMode)));
     }
     m_ElevateMode = static_cast<ElevateMode>(elevateMode.toInt());
+#if defined(Q_OS_WIN)
+    m_ProcessMode = settings().value("useService", true).toBool() ? Service : Desktop;
+#endif
     m_AutoConfigPrompted = settings().value("autoConfigPrompted", false).toBool();
     m_CryptoEnabled = settings().value("cryptoEnabled", true).toBool();
     // TODO: set default value of requireClientCertificate to true on Barrier 2.5.0
@@ -181,6 +185,9 @@ void AppConfig::saveSettings()
     // flag is mapped this way
     settings().setValue("elevateMode", m_ElevateMode == ElevateAlways);
     settings().setValue("elevateModeEnum", static_cast<int>(m_ElevateMode));
+#if defined(Q_OS_WIN)
+    settings().setValue("useService", m_ProcessMode == Service);
+#endif
     settings().setValue("autoConfigPrompted", m_AutoConfigPrompted);
     settings().setValue("cryptoEnabled", m_CryptoEnabled);
     settings().setValue("requireClientCertificate", m_RequireClientCertificate);
@@ -211,6 +218,8 @@ void AppConfig::setLanguage(const QString language) { m_Language = language; }
 void AppConfig::setStartedBefore(bool b) { m_StartedBefore = b; }
 
 void AppConfig::setElevateMode(ElevateMode em) { m_ElevateMode = em; }
+
+void AppConfig::setProcessMode(ProcessMode mode) { m_ProcessMode = mode; }
 
 void AppConfig::setAutoConfig(bool autoConfig) { m_AutoConfig = autoConfig; }
 

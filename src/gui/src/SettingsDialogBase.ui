@@ -133,6 +133,16 @@
         </property>
        </widget>
       </item>
+      <item row="6" column="0" colspan="2">
+       <widget class="QCheckBox" name="m_pCheckBoxNoService">
+        <property name="toolTip">
+         <string>Barrier then runs with your own rights and only while this app is open. It can't control the lock screen or programs that run as administrator.</string>
+        </property>
+        <property name="text">
+         <string>Run &amp;without the Barrier service</string>
+        </property>
+       </widget>
+      </item>
      </layout>
     </widget>
    </item>
@@ -337,6 +347,7 @@
   <tabstop>m_pCheckBoxMinimizeToTray</tabstop>
   <tabstop>m_pCheckBoxAutoHide</tabstop>
   <tabstop>m_pCheckBoxAutoStart</tabstop>
+  <tabstop>m_pCheckBoxNoService</tabstop>
   <tabstop>m_pSpinBoxPort</tabstop>
   <tabstop>m_pLineEditInterface</tabstop>
   <tabstop>m_pCheckBoxEnableCrypto</tabstop>

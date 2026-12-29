@@ -55,10 +55,15 @@ SettingsDialog::SettingsDialog(QWidget* parent, AppConfig& config) :
 
 #if defined(Q_OS_WIN)
     m_pComboElevate->setCurrentIndex(static_cast<int>(appConfig().elevateMode()));
+    // only the service can elevate
+    connect(m_pCheckBoxNoService, &QCheckBox::toggled, m_pComboElevate, &QWidget::setDisabled);
+    m_pCheckBoxNoService->setChecked(appConfig().processMode() == Desktop);
 #else
     // elevate checkbox is only useful on ms windows.
     m_pLabelElevate->hide();
     m_pComboElevate->hide();
+    // and so is the service
+    m_pCheckBoxNoService->hide();
 #endif
 }
 
@@ -74,6 +79,9 @@ void SettingsDialog::accept()
     m_appConfig.setLogFilename(m_pLineEditLogFilename->text());
     m_appConfig.setLanguage(m_pComboLanguage->itemData(m_pComboLanguage->currentIndex()).toString());
     m_appConfig.setElevateMode(static_cast<ElevateMode>(m_pComboElevate->currentIndex()));
+#if defined(Q_OS_WIN)
+    m_appConfig.setProcessMode(m_pCheckBoxNoService->isChecked() ? Desktop : Service);
+#endif
     m_appConfig.setAutoHide(m_pCheckBoxAutoHide->isChecked());
     m_appConfig.setAutoStart(m_pCheckBoxAutoStart->isChecked());
     m_appConfig.setMinimizeToTray(m_pCheckBoxMinimizeToTray->isChecked());

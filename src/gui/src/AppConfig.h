@@ -117,6 +117,7 @@ protected:
         void setLanguage(const QString language);
         void setStartedBefore(bool b);
         void setElevateMode(ElevateMode em);
+        void setProcessMode(ProcessMode mode);
         void loadSettings();
 
     private:

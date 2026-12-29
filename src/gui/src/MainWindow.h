@@ -152,6 +152,8 @@ public slots:
         QString getIPAddresses();
         void stopService();
         void stopDesktop();
+        void processModeChanged(ProcessMode previousMode);
+        QString quoteForService(const QString& path);
         void changeEvent(QEvent* event);
         bool event(QEvent* event);
         void retranslateMenuBar();

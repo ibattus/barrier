@@ -138,9 +138,20 @@ MainWindow::MainWindow(QSettings& settings, AppConfig& appConfig) :
 
 #if defined(Q_OS_WIN)
     // ipc must always be enabled, so that we can disable command when switching to desktop mode.
-    connect(&m_IpcClient, SIGNAL(readLogLine(const QString&)), this, SLOT(appendLogRaw(const QString&)));
-    connect(&m_IpcClient, SIGNAL(errorMessage(const QString&)), this, SLOT(appendLogError(const QString&)));
-    connect(&m_IpcClient, SIGNAL(infoMessage(const QString&)), this, SLOT(appendLogInfo(const QString&)));
+    // what the service says is of no interest in desktop mode, and it may not even be installed.
+    auto forwardInServiceMode = [this](void (MainWindow::*append)(const QString&)) {
+        return [this, append](const QString& text) {
+            if (this->appConfig().processMode() == Service) {
+                (this->*append)(text);
+            }
+        };
+    };
+    connect(&m_IpcClient, &IpcClient::readLogLine, this,
+            forwardInServiceMode(&MainWindow::appendLogRaw));
+    connect(&m_IpcClient, &IpcClient::errorMessage, this,
+            forwardInServiceMode(&MainWindow::appendLogError));
+    connect(&m_IpcClient, &IpcClient::infoMessage, this,
+            forwardInServiceMode(&MainWindow::appendLogInfo));
     m_IpcClient.connectToHost();
 #endif
 
@@ -557,7 +568,8 @@ void MainWindow::startBarrier()
     // launched the process (e.g. when launched with elevation). setting the
     // profile dir on launch ensures it uses the same profile dir is used
     // no matter how its relaunched.
-    args << "--profile-dir" << QString::fromStdString("\"" + barrier::DataDirectories::profile().u8string() + "\"");
+    args << "--profile-dir"
+         << quoteForService(QString::fromStdString(barrier::DataDirectories::profile().u8string()));
 #endif
 
     if ((barrier_type() == BarrierType::Client && !clientArgs(args, app))
@@ -618,10 +630,8 @@ bool MainWindow::clientArgs(QStringList& args, QString& app)
         return false;
     }
 
-#if defined(Q_OS_WIN)
     // wrap in quotes so a malicious user can't start \Program.exe as admin.
-    app = QString("\"%1\"").arg(app);
-#endif
+    app = quoteForService(app);
 
     if (appConfig().logToFile())
     {
@@ -715,10 +725,8 @@ bool MainWindow::serverArgs(QStringList& args, QString& app)
         return false;
     }
 
-#if defined(Q_OS_WIN)
     // wrap in quotes so a malicious user can't start \Program.exe as admin.
-    app = QString("\"%1\"").arg(app);
-#endif
+    app = quoteForService(app);
 
     if (appConfig().logToFile())
     {
@@ -731,12 +739,8 @@ bool MainWindow::serverArgs(QStringList& args, QString& app)
         args << "--disable-client-cert-checking";
     }
 
-    QString configFilename = this->configFilename();
-#if defined(Q_OS_WIN)
     // wrap in quotes in case username contains spaces.
-    configFilename = QString("\"%1\"").arg(configFilename);
-#endif
-    args << "-c" << configFilename << "--address" << address();
+    args << "-c" << quoteForService(configFilename()) << "--address" << address();
 
     return true;
 }
@@ -785,14 +789,48 @@ void MainWindow::stopDesktop()
     appendLogInfo("stopping barrier desktop process");
 
     if (barrierProcess()->isOpen()) {
+#if defined(Q_OS_WIN)
+        // the client and server don't read ShutdownCh on windows, so there is nothing to wait for.
+        // stop listening first because a closed process looks like one that has crashed.
+        barrierProcess()->disconnect(this);
+#else
         // try to shutdown child gracefully
         barrierProcess()->write(&ShutdownCh, 1);
         barrierProcess()->waitForFinished(5000);
+#endif
         barrierProcess()->close();
     }
 
     delete barrierProcess();
     setBarrierProcess(NULL);
+}
+
+void MainWindow::processModeChanged(ProcessMode previousMode)
+{
+    bool wasRunning = barrierState() != barrierDisconnected;
+
+    // stopBarrier() only stops what the current mode started, and both modes use the same port
+    m_ExpectedRunningState = kStopped;
+    if (previousMode == Service) {
+        stopService();
+    }
+    else {
+        stopDesktop();
+    }
+
+    if (wasRunning) {
+        restartBarrier();
+    }
+}
+
+QString MainWindow::quoteForService(const QString& path)
+{
+    // the service gets a single command line. QProcess gets separate arguments and quotes them
+    // itself, so quotes added here would become a part of the path.
+    if (appConfig().processMode() == Service) {
+        return QString("\"%1\"").arg(path);
+    }
+    return path;
 }
 
 void MainWindow::barrierFinished(int exitCode, QProcess::ExitStatus)
@@ -1106,8 +1144,14 @@ void MainWindow::on_m_pActionAbout_triggered()
 
 void MainWindow::on_m_pActionSettings_triggered()
 {
-    if (SettingsDialog(this, appConfig()).exec() == QDialog::Accepted)
+    ProcessMode previousMode = appConfig().processMode();
+
+    if (SettingsDialog(this, appConfig()).exec() == QDialog::Accepted) {
         updateSSLFingerprint();
+        if (appConfig().processMode() != previousMode) {
+            processModeChanged(previousMode);
+        }
+    }
 }
 
 void MainWindow::autoAddScreen(const QString name)
