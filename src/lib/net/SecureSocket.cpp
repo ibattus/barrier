@@ -448,11 +448,12 @@ SecureSocket::secureAccept(int socket)
     checkResult(r, secure_accept_retry_);
 
     if (isFatal()) {
-        // tell user and sleep so the socket isn't hammered.
+        // tell user.  don't sleep:  this runs on the thread that services
+        // every socket, so sleeping would freeze the clients that are
+        // already connected.  we're done with this socket anyway.
         LOG((CLOG_ERR "failed to accept secure socket"));
         LOG((CLOG_INFO "client connection may not be secure"));
         m_secureReady = false;
-        ARCH->sleep(1);
         secure_accept_retry_ = 0;
         return -1; // Failed, error out
     }
@@ -490,7 +491,6 @@ SecureSocket::secureAccept(int socket)
     if (secure_accept_retry_ > 0) {
         LOG((CLOG_DEBUG2 "retry accepting secure socket"));
         m_secureReady = false;
-        ARCH->sleep(s_retryDelay);
         return 0;
     }
 
@@ -801,12 +801,19 @@ MultiplexerJobStatus SecureSocket::serviceAccept(ISocketMultiplexerJob* job,
         return newJobOrStopServicing();
     }
 
-    // Retry case
+    // Retry case.  wait only for what the handshake needs next.  the socket
+    // is nearly always writable, so waiting for that as well would call us
+    // over and over while the client is silent and slow down other sockets.
+    bool wantWrite;
+    {
+        std::lock_guard<std::mutex> ssl_lock{ssl_mutex_};
+        wantWrite = SSL_want_write(m_ssl->m_ssl);
+    }
     return {
         true,
         std::make_unique<TSocketMultiplexerMethodJob>([this](auto j, auto r, auto w, auto e)
                                                       { return serviceAccept(j, r, w, e); },
-                                                      getSocket(), isReadable(), isWritable())
+                                                      getSocket(), !wantWrite, wantWrite)
     };
 }
 

@@ -1,0 +1,1 @@
+A client that fails to set up encryption no longer freezes the mouse and keyboard of the other clients.
