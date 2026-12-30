@@ -487,26 +487,31 @@ MSWindowsDesks::deskMouseRelativeMove(SInt32 dx, SInt32 dy) const
     // correct the position.
 
     // save mouse speed & acceleration
-    int oldSpeed[4];
-    bool accelChanged =
-                SystemParametersInfo(SPI_GETMOUSE,0, oldSpeed, 0) &&
-                SystemParametersInfo(SPI_GETMOUSESPEED, 0, oldSpeed + 3, 0);
+    int oldAccel[3];
+    int oldSpeed;
+    const bool saved =
+                SystemParametersInfo(SPI_GETMOUSE, 0, oldAccel, 0) &&
+                SystemParametersInfo(SPI_GETMOUSESPEED, 0, &oldSpeed, 0);
 
-    // use 1:1 motion
-    if (accelChanged) {
-        int newSpeed[4] = { 0, 0, 0, 1 };
-        accelChanged =
-                SystemParametersInfo(SPI_SETMOUSE, 0, newSpeed, 0) ||
-                SystemParametersInfo(SPI_SETMOUSESPEED, 0, newSpeed + 3, 0);
+    // use 1:1 motion.  that takes both no acceleration and the default
+    // speed of 10 (from 1 to 20);  any other speed scales the motion.
+    // SPI_SETMOUSESPEED wants the speed itself and not a pointer to it.
+    if (saved) {
+        int noAccel[3] = { 0, 0, 0 };
+        const int defaultSpeed = 10;
+        SystemParametersInfo(SPI_SETMOUSE, 0, noAccel, 0);
+        SystemParametersInfo(SPI_SETMOUSESPEED, 0,
+                            reinterpret_cast<PVOID>(static_cast<INT_PTR>(defaultSpeed)), 0);
     }
 
     // move relative to mouse position
     mouse_event(MOUSEEVENTF_MOVE, dx, dy, 0, 0);
 
     // restore mouse speed & acceleration
-    if (accelChanged) {
-        SystemParametersInfo(SPI_SETMOUSE, 0, oldSpeed, 0);
-        SystemParametersInfo(SPI_SETMOUSESPEED, 0, oldSpeed + 3, 0);
+    if (saved) {
+        SystemParametersInfo(SPI_SETMOUSE, 0, oldAccel, 0);
+        SystemParametersInfo(SPI_SETMOUSESPEED, 0,
+                            reinterpret_cast<PVOID>(static_cast<INT_PTR>(oldSpeed)), 0);
     }
 }
 
